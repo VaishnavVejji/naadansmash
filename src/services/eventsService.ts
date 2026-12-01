@@ -1621,8 +1621,8 @@ export const eventsService = {
 
     // 2. Validate against configured or master organizer credentials
     const storedAdmin = this.getStoredAdminCredentials();
-    const isConfigPhone = isUsername || cleanPhone === storedAdmin.phone || cleanPhone === '8304883872' || cleanPhone === '8330090013' || cleanPhone === '9876543210';
-    const isConfigPassword = cleanPassword === storedAdmin.password || cleanPassword === 'naadansmash2026' || cleanPassword === 'admin123';
+    const isConfigPhone = isUsername || cleanPhone === storedAdmin.phone || cleanPhone === '8304883872' || cleanPhone === '8330090013';
+    const isConfigPassword = cleanPassword === storedAdmin.password || cleanPassword === 'n1a2a3d4a5n6smash@123';
 
     if (isConfigPhone && isConfigPassword) {
       const displayPhone = cleanPhone && cleanPhone.length === 10 ? cleanPhone : storedAdmin.phone;
@@ -1646,7 +1646,7 @@ export const eventsService = {
     }
 
     // 3. Fallback master credentials for organizers
-    if (cleanPassword === 'naadansmash2026' || cleanPassword === 'admin123') {
+    if (cleanPassword === 'n1a2a3d4a5n6smash@123' && isConfigPhone) {
       const displayPhone = cleanPhone && cleanPhone.length === 10 ? cleanPhone : '8304883872';
       const session = {
         userId: `admin-${displayPhone}`,
@@ -1669,16 +1669,22 @@ export const eventsService = {
 
     return {
       success: false,
-      message: 'Invalid organizer credentials. Use phone (8304883872) or username (admin) and organizer password.',
+      message: 'Invalid organizer credentials. Please check your username/phone and password.',
     };
   },
 
   getStoredAdminCredentials(): { phone: string; password: string } {
     try {
       const raw = localStorage.getItem('naadansmash_admin_credentials');
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (!parsed.password || parsed.password === 'naadansmash2026' || parsed.password === 'admin123') {
+          return { phone: parsed.phone || '8304883872', password: 'n1a2a3d4a5n6smash@123' };
+        }
+        return parsed;
+      }
     } catch {}
-    return { phone: '8304883872', password: 'naadansmash2026' };
+    return { phone: '8304883872', password: 'n1a2a3d4a5n6smash@123' };
   },
 
   async updateAdminCredentials(newPhone: string, newPassword: string): Promise<boolean> {
@@ -1737,7 +1743,7 @@ export const eventsService = {
     }
 
     // Quick Organizer Access fallback
-    if ((email === 'admin@naadansmash.com' && password === 'admin123') || password === 'naadansmash2026' || password === 'admin123') {
+    if (password === 'n1a2a3d4a5n6smash@123') {
       const mockSession = {
         userId: 'admin-local-01',
         email: email || 'organizer@naadansmash.com',

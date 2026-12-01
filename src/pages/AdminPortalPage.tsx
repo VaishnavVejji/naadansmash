@@ -70,7 +70,7 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
 
   // Stored admin credentials for viewing/updating in settings
   const [adminConfigPhone, setAdminConfigPhone] = useState('8304883872');
-  const [adminConfigPassword, setAdminConfigPassword] = useState('naadansmash2026');
+  const [adminConfigPassword, setAdminConfigPassword] = useState('n1a2a3d4a5n6smash@123');
   const [adminCredSaved, setAdminCredSaved] = useState(false);
   const [showConfigPass, setShowConfigPass] = useState(false);
 
@@ -1017,9 +1017,6 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
             </form>
 
             <div className="mt-6 pt-5 border-t border-slate-800 text-center">
-              <p className="text-[11px] font-mono text-slate-500 mb-2">
-                Default Credentials: Phone <code className="text-slate-300">8304883872</code> or user <code className="text-slate-300">admin</code> · Password <code className="text-slate-300">naadansmash2026</code>
-              </p>
               <button
                 onClick={handleGoToPublic}
                 className="text-xs font-mono text-slate-400 hover:text-white transition-colors underline"

@@ -60,7 +60,7 @@ export const AdminPortalModal: React.FC<AdminPortalModalProps> = ({
 
   // Stored admin credentials for viewing/updating in settings
   const [adminConfigPhone, setAdminConfigPhone] = useState('8304883872');
-  const [adminConfigPassword, setAdminConfigPassword] = useState('naadansmash2026');
+  const [adminConfigPassword, setAdminConfigPassword] = useState('n1a2a3d4a5n6smash@123');
   const [adminCredSaved, setAdminCredSaved] = useState(false);
   const [showConfigPass, setShowConfigPass] = useState(false);
 

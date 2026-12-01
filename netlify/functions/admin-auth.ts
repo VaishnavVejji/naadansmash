@@ -2,9 +2,9 @@ import { getStore } from '@netlify/blobs';
 
 const DEFAULT_ADMIN = {
   phone: '8304883872',
-  password: 'naadansmash2026',
-  fallbackPhones: ['8304883872', '9876543210', '918304883872'],
-  fallbackPasswords: ['naadansmash2026', 'admin123'],
+  password: 'n1a2a3d4a5n6smash@123',
+  fallbackPhones: ['8304883872', '8330090013', '918304883872', '918330090013'],
+  fallbackPasswords: ['n1a2a3d4a5n6smash@123'],
 };
 
 // In-memory fallback for local dev
