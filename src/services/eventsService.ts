@@ -288,6 +288,38 @@ function saveStoredRegistrations(regs: any[]) {
   }
 }
 
+function resolveEventForTicket(ticket: any, events: DatabaseEvent[]): DatabaseEvent | undefined {
+  if (!events || events.length === 0) return undefined;
+  const byId = ticket?.event_id ? events.find((e) => e.id === ticket.event_id) : undefined;
+  if (byId) return byId;
+
+  const nonHistorical = events
+    .filter((e) => !e.isHistorical)
+    .sort((a, b) => new Date(b.created_at || b.event_date).getTime() - new Date(a.created_at || a.event_date).getTime());
+
+  return (
+    nonHistorical.find((e) => e.status === 'published') ||
+    nonHistorical[0] ||
+    events[0]
+  );
+}
+
+function enrichTicketWithLiveEvent(ticket: any, events: DatabaseEvent[]): any {
+  if (!ticket) return ticket;
+  const evt = resolveEventForTicket(ticket, events);
+  if (!evt) return ticket;
+  return {
+    ...ticket,
+    event_id: evt.id || ticket.event_id,
+    event_title: evt.title,
+    event_date: evt.event_date,
+    start_time: evt.start_time,
+    end_time: evt.end_time,
+    venue: evt.venue,
+    registration_fee: evt.registration_fee,
+  };
+}
+
 export const eventsService = {
   /**
    * Fetches events from cloud sync store, Supabase, or fallback cache and computes available slots.
@@ -578,8 +610,8 @@ export const eventsService = {
           // Dispatch Resend confirmation email if email was provided
           let emailResult: EmailSendResult | undefined;
           if (payload.email && payload.email.includes('@')) {
-            const events = getStoredEvents();
-            const targetEvent = events.find((e) => e.id === payload.eventId) || events[0];
+            const events = await this.getEvents().catch(() => getStoredEvents());
+            const targetEvent = resolveEventForTicket({ event_id: payload.eventId }, events);
             try {
               emailResult = await emailService.sendRegistrationReceivedEmail({
                 fullName: payload.fullName,
@@ -808,6 +840,7 @@ export const eventsService = {
     const cleanReg = trimmed.toUpperCase();
     const cleanPhone = (phone || '').replace(/[^0-9]/g, '').slice(-10);
     const rawSupabaseReg = getRawSupabaseReg(cleanReg);
+    const liveEvents = await this.getEvents().catch(() => getStoredEvents());
 
     // 2a. Check cloud sync store (/api/tickets?q=...)
     try {
@@ -815,10 +848,13 @@ export const eventsService = {
       if (res.ok) {
         const data = await res.json();
         if (data.found && data.registration) {
-          const reg = {
-            ...data.registration,
-            registration_number: formatDisplayTicketNumber(data.registration.registration_number),
-          };
+          const reg = enrichTicketWithLiveEvent(
+            {
+              ...data.registration,
+              registration_number: formatDisplayTicketNumber(data.registration.registration_number),
+            },
+            liveEvents
+          );
           return { found: true, registration: reg };
         }
       }
@@ -848,17 +884,18 @@ export const eventsService = {
                  (rawSupabaseReg && r.registration_number?.toUpperCase() === rawSupabaseReg.toUpperCase())) &&
                 (r.phone === cleanPhone || r.phone.endsWith(cleanPhone) || cleanPhone.endsWith(r.phone))
             );
-            if (localMatch) {
-              return {
-                ...data,
-                registration: {
+            const mergedReg = localMatch
+              ? {
                   ...data.registration,
                   attendance_status: localMatch.attendance_status || data.registration.attendance_status,
                   payment_status: localMatch.payment_status || data.registration.payment_status,
-                },
-              };
-            }
-            return data;
+                }
+              : data.registration;
+
+            return {
+              ...data,
+              registration: enrichTicketWithLiveEvent(mergedReg, liveEvents),
+            };
           }
         }
       } catch (e) {
@@ -882,9 +919,6 @@ export const eventsService = {
     );
 
     if (match) {
-      const events = getStoredEvents();
-      const evt = events.find((e) => e.id === match.event_id) || events[0];
-      
       let computedStatus: ParticipantRegistrationStatus = match.registration_status;
       if (!computedStatus) {
         if (match.payment_status === 'verified') computedStatus = 'confirmed';
@@ -894,19 +928,16 @@ export const eventsService = {
 
       return {
         found: true,
-        registration: {
-          ...match,
-          registration_number: formatDisplayTicketNumber(match.registration_number),
-          registration_status: computedStatus,
-          rejection_reason: match.rejection_reason || undefined,
-          email_notifications: match.email_notifications || undefined,
-          event_title: evt?.title || 'Weekend Badminton Session',
-          event_date: evt?.event_date,
-          start_time: evt?.start_time,
-          end_time: evt?.end_time,
-          venue: evt?.venue,
-          registration_fee: evt?.registration_fee || 250,
-        },
+        registration: enrichTicketWithLiveEvent(
+          {
+            ...match,
+            registration_number: formatDisplayTicketNumber(match.registration_number),
+            registration_status: computedStatus,
+            rejection_reason: match.rejection_reason || undefined,
+            email_notifications: match.email_notifications || undefined,
+          },
+          liveEvents
+        ),
       };
     }
 
@@ -1230,8 +1261,9 @@ export const eventsService = {
     }
 
     // 3. For every ticket identified, verify with Supabase lookup_registration to get latest live status
+    //    and ALWAYS merge latest live event details so admin event updates reflect on all tickets
     const results: any[] = [];
-    const events = getStoredEvents();
+    const liveEvents = await this.getEvents().catch(() => getStoredEvents());
 
     for (const [regNo, item] of Array.from(ticketsMap.entries())) {
       let finalTicket = { ...item };
@@ -1255,15 +1287,12 @@ export const eventsService = {
         } catch {}
       }
 
-      // Attach event details if missing
+      finalTicket = enrichTicketWithLiveEvent(finalTicket, liveEvents);
       if (!finalTicket.event_title) {
-        const evt = events.find((e) => e.id === finalTicket.event_id) || events[0];
-        finalTicket.event_title = evt?.title || 'Weekend Badminton Session';
-        finalTicket.event_date = finalTicket.event_date || evt?.event_date;
-        finalTicket.start_time = finalTicket.start_time || evt?.start_time;
-        finalTicket.end_time = finalTicket.end_time || evt?.end_time;
-        finalTicket.venue = finalTicket.venue || evt?.venue;
-        finalTicket.registration_fee = finalTicket.registration_fee || evt?.registration_fee || 250;
+        finalTicket.event_title = 'Weekend Badminton Session';
+      }
+      if (finalTicket.registration_fee === undefined || finalTicket.registration_fee === null) {
+        finalTicket.registration_fee = 250;
       }
 
       results.push(finalTicket);
@@ -1276,6 +1305,7 @@ export const eventsService = {
    * Manual event update by organizers with cloud sync.
    */
   async updateEventManually(updatedEvent: DatabaseEvent): Promise<boolean> {
+    const originalId = updatedEvent.id;
     // 1. Sync to cloud store (/api/events)
     try {
       const res = await fetch('/api/events', {
@@ -1286,7 +1316,7 @@ export const eventsService = {
       if (res.ok) {
         const data = await res.json();
         if (data?.event) {
-          updatedEvent = { ...updatedEvent, ...data.event };
+          updatedEvent = { ...updatedEvent, ...data.event, id: originalId || data.event.id };
         }
       }
     } catch (e) {
@@ -2072,8 +2102,8 @@ export const eventsService = {
     // Send email notification based on verification status change
     let emailResult: EmailSendResult | undefined;
     if (targetReg && targetReg.email && targetReg.email.includes('@')) {
-      const events = getStoredEvents();
-      const evt = events.find((e) => e.id === targetReg.event_id) || events[0];
+      const events = await this.getEvents().catch(() => getStoredEvents());
+      const evt = resolveEventForTicket(targetReg, events);
 
       const emailInfo = {
         fullName: targetReg.full_name,

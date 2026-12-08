@@ -58,9 +58,14 @@ export const LookupRegistrationModal: React.FC<LookupRegistrationModalProps> = (
   const [copiedReg, setCopiedReg] = useState(false);
   const [copiedUpi, setCopiedUpi] = useState(false);
 
+  const latestLookupRef = useRef<{ query: string; result: any | null }>({ query: '', result: null });
+  latestLookupRef.current = { query, result };
+
   // Initialize and auto-search if a phone number or ticket is remembered
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) return;
+
+    const loadRememberedTickets = () => {
       eventsService.getPaymentSettings().then(setPaymentSettings);
       const savedPhone = playerPhone || localStorage.getItem('naadansmash_last_phone') || '';
       if (savedPhone) {
@@ -91,7 +96,29 @@ export const LookupRegistrationModal: React.FC<LookupRegistrationModalProps> = (
         setSearched(false);
         setErrorMsg('');
       }
-    }
+    };
+
+    loadRememberedTickets();
+
+    const handleEventUpdated = () => {
+      const current = latestLookupRef.current;
+      const lookupKey = current.result?.phone || current.query.trim() || current.result?.registration_number;
+      if (lookupKey) {
+        eventsService.getUserTickets(lookupKey).then((tickets) => {
+          if (tickets.length > 0) {
+            setUserTickets(tickets);
+            setResult((prev: any) =>
+              tickets.find((t) => t.registration_number === prev?.registration_number) || tickets[0]
+            );
+          }
+        }).catch(() => {});
+      }
+    };
+
+    window.addEventListener('naadansmash_event_updated', handleEventUpdated);
+    return () => {
+      window.removeEventListener('naadansmash_event_updated', handleEventUpdated);
+    };
   }, [isOpen, playerPhone]);
 
   // Do not render if modal is not open
@@ -491,7 +518,7 @@ export const LookupRegistrationModal: React.FC<LookupRegistrationModalProps> = (
                 </div>
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-brand-muted font-mono">Entry Fee</span>
-                  <span className="font-bold text-brand-teal text-sm">₹{result.registration_fee || 250}</span>
+                  <span className="font-bold text-brand-teal text-sm">₹{result.registration_fee ?? 250}</span>
                 </div>
                 {result.utr_reference && (
                   <div className="flex items-center justify-between pt-2 border-t border-black/[0.06] text-xs">

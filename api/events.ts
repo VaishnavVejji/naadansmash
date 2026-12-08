@@ -171,22 +171,14 @@ export default async function handler(req: Request) {
         };
         newList = [...currentEvents];
         newList[idx] = updatedEvent;
-      } else if (currentEvents.length > 0) {
-        updatedEvent = {
-          ...currentEvents[0],
-          ...eventToUpdate,
-          id: currentEvents[0].id,
-          updated_at: new Date().toISOString(),
-        };
-        newList = [...currentEvents];
-        newList[0] = updatedEvent;
       } else {
         updatedEvent = {
           ...eventToUpdate,
-          id: eventId || '22222222-2222-2222-2222-222222222222',
+          id: eventId,
+          created_at: eventToUpdate.created_at || new Date().toISOString(),
           updated_at: new Date().toISOString(),
         };
-        newList = [updatedEvent];
+        newList = [updatedEvent, ...currentEvents];
       }
 
       if (updatedEvent.status === 'published') {

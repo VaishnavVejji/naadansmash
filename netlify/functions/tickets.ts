@@ -15,8 +15,9 @@ function getSupabase() {
   return supabaseClient;
 }
 
-// Universal seed registrations accessible across all devices
+// Universal seed registrations & live events stores accessible across all devices
 const TICKETS_STORE_ID = 'ff808181a09d98f701a2098501bc2a23';
+const EVENTS_STORE_ID = 'ff808181a09d98f701a20984af2b2a21';
 
 const DEFAULT_SEED_TICKETS: any[] = [];
 
@@ -34,17 +35,65 @@ const CORS_HEADERS = {
   'Expires': '0',
 };
 
-function formatTicket(t: any): any {
+async function fetchLiveEvents(supabase: any): Promise<any[]> {
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('events')
+        .select('*')
+        .order('event_date', { ascending: false });
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data;
+      }
+    } catch (e) {
+      console.warn('Could not fetch Supabase events in tickets API:', e);
+    }
+  }
+  try {
+    const res = await fetch(`https://api.restful-api.dev/objects/${EVENTS_STORE_ID}?t=${Date.now()}`, {
+      cache: 'no-store',
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.data?.events && Array.isArray(data.data.events)) {
+        return data.data.events;
+      }
+    }
+  } catch (e) {
+    console.warn('Could not fetch cloud events in tickets API:', e);
+  }
+  return [];
+}
+
+function resolveLiveEventForTicket(t: any, liveEvents: any[]): any | null {
+  if (!Array.isArray(liveEvents) || liveEvents.length === 0) return null;
+  const byId = t.event_id ? liveEvents.find((e) => e.id === t.event_id) : null;
+  if (byId) return byId;
+
+  const nonHistorical = liveEvents
+    .filter((e) => !e.isHistorical && !(e.event_date && e.event_date < '2026-11-23'))
+    .sort((a, b) => new Date(b.created_at || b.event_date || 0).getTime() - new Date(a.created_at || a.event_date || 0).getTime());
+
+  return (
+    nonHistorical.find((e) => e.status === 'published') ||
+    nonHistorical[0] ||
+    liveEvents[0]
+  );
+}
+
+function formatTicket(t: any, liveEvents: any[] = []): any {
+  const evt = resolveLiveEventForTicket(t, liveEvents);
   return {
     ...t,
     registration_number: t.registration_number ? t.registration_number.toUpperCase() : '',
     phone: (t.phone || '').replace(/\D/g, '').slice(-10),
-    event_title: t.event_title || 'Sunday Evening Match Session - Smash Arena',
-    event_date: t.event_date || '2026-11-29',
-    start_time: t.start_time || '17:30:00',
-    end_time: t.end_time || '20:30:00',
-    venue: t.venue || 'Cochin Sports Arena, Edappally, Kochi',
-    registration_fee: t.registration_fee || 250,
+    event_id: evt?.id || t.event_id,
+    event_title: evt?.title || t.event_title || 'Weekend Badminton Session',
+    event_date: evt?.event_date || t.event_date,
+    start_time: evt?.start_time || t.start_time,
+    end_time: evt?.end_time || t.end_time,
+    venue: evt?.venue || t.venue,
+    registration_fee: evt?.registration_fee ?? t.registration_fee ?? 250,
   };
 }
 
@@ -130,7 +179,10 @@ export default async function handler(req: Request) {
     // -------------------------------------------------------------
     if (req.method === 'GET') {
       const q = url.searchParams.get('q')?.trim() || '';
-      const cloudTickets = await fetchCloudTickets();
+      const [cloudTickets, liveEvents] = await Promise.all([
+        fetchCloudTickets(),
+        fetchLiveEvents(supabase),
+      ]);
 
       if (!q) {
         // 1. Primary: Direct query from Supabase database
@@ -143,7 +195,7 @@ export default async function handler(req: Request) {
             }
             const { data, error } = await sQuery;
             if (!error && Array.isArray(data)) {
-              const formatted = data.map(formatTicket);
+              const formatted = data.map((item: any) => formatTicket(item, liveEvents));
               return new Response(JSON.stringify({ success: true, count: formatted.length, tickets: formatted }), {
                 status: 200,
                 headers: CORS_HEADERS,
@@ -155,7 +207,7 @@ export default async function handler(req: Request) {
         }
 
         // 2. Return registered tickets from cloud store
-        const listToReturn = Array.isArray(cloudTickets) ? cloudTickets.map(formatTicket) : [];
+        const listToReturn = Array.isArray(cloudTickets) ? cloudTickets.map((item: any) => formatTicket(item, liveEvents)) : [];
 
         const eventIdFilter = url.searchParams.get('eventId');
         let filtered = listToReturn;
@@ -182,7 +234,7 @@ export default async function handler(req: Request) {
         const itemReg = (item.registration_number || '').toUpperCase();
         if ((cleanPhone && (itemPhone === cleanPhone || itemPhone.endsWith(cleanPhone) || cleanPhone.endsWith(itemPhone))) ||
             itemReg === cleanReg) {
-          matchedTicketsMap.set(itemReg, formatTicket(item));
+          matchedTicketsMap.set(itemReg, formatTicket(item, liveEvents));
         }
       }
 
@@ -193,7 +245,7 @@ export default async function handler(req: Request) {
             const { data } = await supabase.from('registrations').select('*').ilike('phone', `%${cleanPhone}%`);
             if (data && data.length > 0) {
               for (const item of data) {
-                matchedTicketsMap.set(item.registration_number.toUpperCase(), formatTicket(item));
+                matchedTicketsMap.set(item.registration_number.toUpperCase(), formatTicket(item, liveEvents));
               }
             }
           }
@@ -201,7 +253,7 @@ export default async function handler(req: Request) {
             const { data } = await supabase.from('registrations').select('*').ilike('registration_number', cleanReg);
             if (data && data.length > 0) {
               for (const item of data) {
-                matchedTicketsMap.set(item.registration_number.toUpperCase(), formatTicket(item));
+                matchedTicketsMap.set(item.registration_number.toUpperCase(), formatTicket(item, liveEvents));
               }
             }
           }
@@ -217,7 +269,7 @@ export default async function handler(req: Request) {
           const itemReg = item.registration_number.toUpperCase();
           if ((cleanPhone && (itemPhone === cleanPhone || itemPhone.endsWith(cleanPhone) || cleanPhone.endsWith(itemPhone))) ||
               itemReg === cleanReg) {
-            matchedTicketsMap.set(itemReg, formatTicket(item));
+            matchedTicketsMap.set(itemReg, formatTicket(item, liveEvents));
           }
         }
       }
@@ -252,29 +304,33 @@ export default async function handler(req: Request) {
         );
       }
 
-      const ticketRecord = formatTicket({
-        ...reg,
+      const { event_title, event_date, start_time, end_time, venue, registration_fee, ...cleanRegPayload } = reg;
+      const storedRecord = {
+        ...cleanRegPayload,
         registration_number: regNumber,
         phone,
         updated_at: new Date().toISOString(),
-      });
+      };
 
-      // 1. Save in Cloud store
+      // 1. Save in Cloud store without frozen event metadata
       const currentList = await fetchCloudTickets();
       const filtered = currentList.filter(
         (t: any) => (t.registration_number || '').toUpperCase() !== regNumber
       );
-      filtered.unshift(ticketRecord);
+      filtered.unshift(storedRecord);
       await saveCloudTickets(filtered);
 
       // 2. Save in Supabase
       if (supabase) {
         try {
-          await supabase.from('registrations').upsert(ticketRecord);
+          await supabase.from('registrations').upsert(storedRecord);
         } catch (e) {
           console.warn('Supabase upsert error:', e);
         }
       }
+
+      const liveEvents = await fetchLiveEvents(supabase);
+      const ticketRecord = formatTicket(storedRecord, liveEvents);
 
       return new Response(
         JSON.stringify({ success: true, message: 'Ticket registered in cloud sync store.', ticket: ticketRecord }),
